@@ -784,6 +784,17 @@ class PluginStorePanel(QWidget):
             self.btn_compute_uninstall
         )
 
+        # Private Voice candidate is not in the public catalog yet. Keep its
+        # configuration and maintenance inside the existing Windows plugin tab.
+        self.btn_compute_voice = configure_button(
+            QPushButton("Voice Assistant (DEV)"),
+            "Sprachmodelle, CPU/CUDA, Status und privater Wartungsauftrag "
+            "für den ausgewählten Windows Compute Node. Keine öffentliche Installation.",
+        )
+        self.btn_compute_voice.setEnabled(False)
+        self.btn_compute_voice.clicked.connect(self.open_compute_voice_details)
+        buttons.addWidget(self.btn_compute_voice)
+
         buttons.addStretch(1)
 
         layout.addLayout(
@@ -804,6 +815,18 @@ class PluginStorePanel(QWidget):
         layout.addWidget(
             note
         )
+
+    def open_compute_voice_details(self):
+        node = self._selected_compute_node()
+        if node is None or not node.enabled or not node.api_token:
+            QMessageBox.warning(self, "Voice Assistant", "Bitte einen gekoppelten Windows Compute Node auswählen.")
+            return
+        from src.mediahub.gui.voice_model_details import VoiceModelDetails
+        from src.mediahub.services.tool_service import ToolService
+
+        # ToolService supplies the existing read-only runtime/model catalog;
+        # plugin actions belong to this plugin interface, not the Tool-Center.
+        VoiceModelDetails(ToolService(self.base_dir), self, node_id=node.node_id).exec()
 
     def _compute_service(
         self,
@@ -1014,6 +1037,7 @@ class PluginStorePanel(QWidget):
         self._reload_compute_nodes()
 
         node = self._selected_compute_node()
+        self.btn_compute_voice.setEnabled(False)
 
         if node is None:
             self.compute_catalog_plugins = []
@@ -1085,6 +1109,9 @@ class PluginStorePanel(QWidget):
         self.compute_installed_plugins = (
             installed
         )
+        # Private plugin access remains possible when the public catalog is
+        # unavailable or has no Voice entry. Authentication was checked above.
+        self.btn_compute_voice.setEnabled(True)
 
         node_name = str(
             identity.get(
@@ -1493,6 +1520,22 @@ class PluginStorePanel(QWidget):
             replace
         )
 
+    def _wait_regular_voice_restart(self, client, before, response, **kwargs):
+        # The existing modal progress UI prevents a second install/remove request.
+        dialog = QProgressDialog("Compute Node startet neu ...", "", 0, 0, self)
+        dialog.setWindowTitle("Voice Assistant – Neustart")
+        dialog.setCancelButton(None)
+        dialog.setWindowModality(Qt.WindowModality.ApplicationModal)
+        dialog.setMinimumDuration(0)
+        dialog.show()
+        def progress(seconds):
+            dialog.setLabelText(f"Voice-Ressourcen / Node-Neustart werden geprueft: {seconds} s\nNicht erneut installieren.")
+            QApplication.processEvents()
+        try:
+            return client.wait_voice_release_restart(before, response, progress=progress, **kwargs)
+        finally:
+            dialog.close()
+
     def uninstall_selected_compute_plugin(self):
         plugins = getattr(
             self,
@@ -1567,9 +1610,13 @@ class PluginStorePanel(QWidget):
                 )
             )
 
+            voice = plugin.plugin_id == "mediahub.voice_assistant"
+            before = client.voice_release_status() if voice else None
             result = client.uninstall_plugin(
                 plugin.plugin_id
             )
+            if voice and result.get("restart_required") is True:
+                result = self._wait_regular_voice_restart(client, before, result, action="remove")
 
         except (
             ComputeNodeConnectionError,
@@ -1753,10 +1800,19 @@ class PluginStorePanel(QWidget):
                     )
                 )
 
+                voice = plugin.plugin_id == "mediahub.voice_assistant"
+                profile = "cpu"
+                if voice:
+                    profile, selected = QInputDialog.getItem(
+                        self, "Voice Assistant – Runtime", "Installationsprofil:",
+                        ["cpu", "cuda"], 0, False)
+                    if not selected:
+                        return
                 response = client.create_install_plan(
                     verified_package,
                     sha256=sha256,
                     replace=replace,
+                    **({"speech_profile": profile} if voice else {}),
                 )
                 plan_id = str(response.get("plan_id") or "")
                 package_info = response.get("package") or {}
@@ -1784,7 +1840,33 @@ class PluginStorePanel(QWidget):
                     "",
                     "Diese Installation und die angezeigten Python-Pakete jetzt freigeben?",
                 ]
+                voice_ack = None
                 try:
+                    if voice:
+                        voice_plan = plan.get("voice_runtime")
+                        if (package_info.get("plugin_id") != "mediahub.voice_assistant"
+                                or not isinstance(voice_plan, dict)
+                                or voice_plan.get("restart_required") is not True
+                                or voice_plan.get("restart_available") is not True
+                                or voice_plan.get("confirmation_header") != "X-Voice-License-Ack"
+                                or voice_plan.get("confirmation_value") != "voice_model_terms_noncommercial_accepted"):
+                            raise RuntimeError("Node unterstuetzt den regulaeren Voice-Installationsplan nicht.")
+                        if not (voice_plan.get("public_download_ready") is True or voice_plan.get("local_asset_ready") is True):
+                            raise RuntimeError("Voice-Runtime-Pakete sind fuer diese Installationsquelle noch nicht freigegeben.")
+                        rows = voice_plan.get("packages")
+                        if not isinstance(rows, list) or not rows or any(not isinstance(x, dict) for x in rows):
+                            raise RuntimeError("Voice-Paketplan fehlt oder ist ungueltig.")
+                        details = [
+                            f"Plugin: {plugin.name} {package_info.get('version') or plugin.version}",
+                            f"Node: {node.name or node.node_id}", f"Profil: {profile}",
+                            "", "Abhaengigkeiten gemaess bestaetigtem Node-Plan:",
+                            *[f"  - {x.get('plugin_id', 'unbekannt')}" for x in plan.get("installation_steps", []) if isinstance(x, dict)],
+                            "", "Verwaltete Runtime- und Modellpakete:",
+                            *[f"  - {x.get('asset', 'unbekannt')}" for x in rows],
+                            "", str(voice_plan.get("model_license_notice") or ""),
+                            "Die Sprachmodelle unterliegen ihren Originalbedingungen (insbesondere nichtkommerzielle Nutzung).",
+                            "Ich akzeptiere diese Bedingungen und bestaetige Installation und automatischen Node-Neustart.",
+                        ]
                     approval = QMessageBox.question(
                         self, "Windows-Installationsplan", "\n".join(details),
                         QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
@@ -1792,7 +1874,15 @@ class PluginStorePanel(QWidget):
                     )
                     if approval != QMessageBox.StandardButton.Yes:
                         return
-                    result = client.confirm_install_plan(plan_id, sha256)
+                    if voice:
+                        voice_ack = "voice_model_terms_noncommercial_accepted"
+                        before = client.voice_release_status()
+                        result = client.confirm_install_plan(plan_id, sha256, voice_license_ack=voice_ack)
+                        result = self._wait_regular_voice_restart(
+                            client, before, result, action="install", sha256=sha256,
+                            plan_id=plan_id, version=str(package_info.get("version") or plugin.version))
+                    else:
+                        result = client.confirm_install_plan(plan_id, sha256)
                 finally:
                     try:
                         client.cancel_install_plan(plan_id)

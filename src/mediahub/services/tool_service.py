@@ -1010,6 +1010,22 @@ class ToolService:
         statuses = self.get_all_tool_statuses(include_versions=include_versions)
         return self._build_tool_summary(statuses)
 
+    def get_voice_runtime_packages(self) -> list[dict]:
+        """DEV catalog only: no local or remote installation status is inferred."""
+        from copy import deepcopy
+        from src.mediahub.services.tool_catalog import VOICE_RUNTIME_PACKAGES
+        packages = deepcopy(VOICE_RUNTIME_PACKAGES)
+        for package in packages:
+            package["installation_status"] = "not_checked"
+            package["download_status"] = "blocked_pending_review"
+        return packages
+
+    def get_voice_model_packages(self, runtime_root=None) -> list[dict]:
+        """Read-only Node model inventory; never part of executable tool updates."""
+        from src.mediahub.services.voice_model_inventory import model_packages
+
+        return model_packages(runtime_root)
+
     def get_tool_manager_data(
         self,
         include_versions: bool = True,

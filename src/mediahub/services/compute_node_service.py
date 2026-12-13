@@ -211,6 +211,41 @@ class ComputeNodeClient:
             "/capabilities",
         )
 
+    def voice_tools(self, mode: str, voice: str) -> dict[str, Any]:
+        """Query exactly the paired Node; never fall back to local inventory."""
+        if not self.config.enabled:
+            raise ComputeNodeConnectionError("Compute Node ist deaktiviert.")
+        if mode not in ("cpu", "cuda") or voice not in ("jarvis-high", "jarvis-medium"):
+            raise ValueError("Ungültige Voice-Auswahl.")
+        data = self._request_json("GET", f"/voice-tools/v1/{mode}/{voice}", strict_node=True)
+        if (type(data.get("schema")) is not int or data["schema"] != 1
+                or data.get("node_id") != self.config.node_id
+                or data.get("node_type") != "windows_compute"
+                or data.get("mode") != mode or data.get("preferred_voice") != voice
+                or data.get("remote_mutation_enabled") is not False):
+            raise ComputeNodeConnectionError("Voice-Antwort passt nicht zum ausgewählten Node oder zur Anfrage.")
+        return data
+
+    def voice_maintenance_request(self, plan: dict[str, Any]) -> dict[str, Any]:
+        """Submit an exact locally armed request, not a live installation."""
+        if not self.config.enabled:
+            raise ComputeNodeConnectionError("Compute Node ist deaktiviert.")
+        if (plan.get("state") != "armed" or plan.get("request_enabled") is not True
+                or plan.get("action") not in ("activate", "deactivate")
+                or plan.get("sha256") != "a6abb78c0bd6c1b967a793910faa4ba204b7bfc4c0fa72d5338e04fcb8103833"
+                or not isinstance(plan.get("id"), str) or len(plan["id"]) != 32):
+            raise ValueError("Kein lokal freigegebener Voice-Wartungsauftrag.")
+        payload = {k: plan[k] for k in ("id", "action", "sha256")}
+        payload["confirmed"] = True
+        data = self._request_json("POST", "/voice-tools/v1/maintenance", payload=payload, strict_node=True)
+        result = data.get("maintenance_request")
+        if (type(data.get("schema")) is not int or data["schema"] != 1
+                or data.get("node_id") != self.config.node_id or data.get("executed") is not False
+                or data.get("public_installation_enabled") is not False or not isinstance(result, dict)
+                or result.get("state") != "queued" or any(result.get(k) != payload[k] for k in ("id", "action", "sha256"))):
+            raise ComputeNodeConnectionError("Wartungsantwort stimmt nicht mit dem Auftrag überein.")
+        return data
+
     def plugins(self) -> list[dict[str, Any]]:
         data = self._request_json(
             "POST",
@@ -748,6 +783,7 @@ class ComputeNodeClient:
         *,
         sha256: str,
         replace: bool = False,
+        speech_profile: str | None = None,
     ) -> dict:
         """Prueft das Paket und erzeugt einen Installationsplan ohne Installation."""
 
@@ -773,6 +809,9 @@ class ComputeNodeClient:
                 "Ungültige SHA-256-Prüfsumme."
             )
 
+        if speech_profile is not None and speech_profile not in ("cpu", "cuda"):
+            raise ComputeNodeConnectionError("Ungueltiges Voice-/Speech-Profil.")
+
         headers = {
             "Content-Type": (
                 "application/octet-stream"
@@ -785,6 +824,9 @@ class ComputeNodeClient:
                 else "false"
             ),
         }
+
+        if speech_profile is not None:
+            headers["X-Speech-Install-Profile"] = speech_profile
 
         if self.config.api_token:
             headers["Authorization"] = (
@@ -869,13 +911,17 @@ class ComputeNodeClient:
 
         return result
 
-    def confirm_install_plan(self, plan_id: str, sha256: str) -> dict:
+    def confirm_install_plan(self, plan_id: str, sha256: str, *, voice_license_ack: str | None = None) -> dict:
         import re
         if not re.fullmatch(r"[0-9a-f]{32}", plan_id):
             raise ComputeNodeConnectionError("Ungueltige Plan-ID.")
         if not re.fullmatch(r"[0-9a-fA-F]{64}", sha256):
             raise ComputeNodeConnectionError("Ungueltige SHA-256-Pruefsumme.")
         headers = {"X-Plugin-SHA256": sha256.lower()}
+        if voice_license_ack is not None:
+            if voice_license_ack != "voice_model_terms_noncommercial_accepted":
+                raise ComputeNodeConnectionError("Ungueltige Voice-Lizenzbestaetigung.")
+            headers["X-Voice-License-Ack"] = voice_license_ack
         if self.config.api_token:
             headers["Authorization"] = "Bearer " + self.config.api_token
         request = urllib.request.Request(
@@ -897,6 +943,67 @@ class ComputeNodeClient:
         if not isinstance(result, dict):
             raise ComputeNodeConnectionError("Ungueltige Installationsantwort.")
         return result
+
+    def voice_release_status(self) -> dict[str, Any]:
+        """Read the authenticated regular Voice restart receipt, without changing it."""
+        data = self._request_json("GET", "/plugins/voice/restart-status")
+        if (not isinstance(data.get("node_id"), str) or not data["node_id"]
+                or type(data.get("pid")) is not int or data["pid"] <= 0):
+            raise ComputeNodeConnectionError("Ungueltige Node-Identitaet im Voice-Neustartstatus.")
+        return data
+
+    def wait_voice_release_restart(self, before, response, *, action, sha256=None,
+                                   plan_id=None, version=None, timeout=1800.0, progress=None):
+        """Only poll an accepted operation; never retry the modifying request."""
+        import re
+        import time
+        receipt = response.get("voice_restart")
+        if (action not in ("install", "remove") or response.get("restart_required") is not True
+                or response.get("status") != "restart_pending" or not isinstance(receipt, dict)
+                or receipt.get("action") != action or receipt.get("state") != "staged"
+                or not re.fullmatch(r"[a-f0-9]{32}", str(receipt.get("id", "")))
+                or not re.fullmatch(r"[a-f0-9]{64}", str(receipt.get("sha256", "")))
+                or (plan_id is not None and receipt["id"] != plan_id)
+                or (sha256 is not None and receipt["sha256"] != sha256.lower())):
+            raise ComputeNodeConnectionError("Voice-Neustartauftrag ungueltig; nicht automatisch erneut ausfuehren.")
+        probe = ComputeNodeClient(self.config, timeout=min(self.timeout, 5.0))
+        started = time.monotonic()
+        deadline = started + timeout
+        while time.monotonic() < deadline:
+            if progress is not None:
+                progress(int(time.monotonic() - started))
+            try:
+                current = probe.voice_release_status()
+            except ComputeNodeConnectionError:
+                # During the real restart the HTTP listener is temporarily absent.
+                time.sleep(2.0)
+                continue
+            if current["node_id"] != before["node_id"]:
+                raise ComputeNodeConnectionError("Node-Identitaet hat sich geaendert. Neustart nicht bestaetigt.")
+            if (current.get("id") != receipt["id"] or current.get("action") != action
+                    or current.get("sha256") != receipt["sha256"]):
+                raise ComputeNodeConnectionError("Neustartstatus gehoert nicht zum bestaetigten Auftrag.")
+            state = current.get("state")
+            if state in ("failed", "expired", "unavailable"):
+                raise ComputeNodeConnectionError("Voice-Neustart fehlgeschlagen: " + str(current.get("error") or state))
+            if state == "completed" and current["pid"] != before["pid"]:
+                try:
+                    plugins = [x for x in probe.plugins() if (x.get("plugin_id") or x.get("id")) == "mediahub.voice_assistant"]
+                    workers = [x for x in probe.workers() if (x.get("worker_id") or x.get("id")) == "mediahub.voice_assistant.worker"]
+                except ComputeNodeConnectionError:
+                    time.sleep(2.0)
+                    continue
+                if action == "install":
+                    ready = (len(plugins) == len(workers) == 1 and plugins[0].get("loaded") is True
+                             and (version is None or workers[0].get("metadata", {}).get("plugin_version") == version))
+                else:
+                    ready = not plugins and not workers
+                if ready:
+                    return {**response, ("installed" if action == "install" else "uninstalled"): True,
+                            "status": "completed", "restart_required": False, "restart_verified": True,
+                            "old_pid": before["pid"], "new_pid": current["pid"]}
+            time.sleep(2.0)
+        raise ComputeNodeConnectionError("Voice-Neustart noch nicht bestaetigt. Status pruefen; Auftrag nicht erneut senden.")
 
     def cancel_install_plan(self, plan_id: str) -> dict:
         import re
@@ -945,6 +1052,7 @@ class ComputeNodeClient:
         payload: dict[str, Any] | None = None,
         authenticated: bool = True,
         extra_headers: dict[str, str] | None = None,
+        strict_node: bool = False,
     ) -> dict[str, Any]:
         base_url = self.config.base_url
 
@@ -996,14 +1104,32 @@ class ComputeNodeClient:
         )
 
         try:
-            with urllib.request.urlopen(
-                request,
-                timeout=self.timeout,
-            ) as response:
-                raw = response.read().decode(
-                    "utf-8"
-                )
+            if strict_node:
+                target = urllib.parse.urlsplit(base_url)
+                if (target.username or target.password or target.query or target.fragment
+                        or target.scheme not in ("http", "https")
+                        or not target.hostname):
+                    raise ComputeNodeConnectionError("Ungültige Node-Adresse.")
+                if target.scheme != "https" and target.hostname not in ("127.0.0.1", "::1", "localhost"):
+                    raise ComputeNodeConnectionError("Voice-Remote benötigt HTTPS; HTTP nur auf Loopback.")
+
+                class NoRedirect(urllib.request.HTTPRedirectHandler):
+                    def redirect_request(self, *args, **kwargs):
+                        return None
+
+                opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
+                with opener.open(request, timeout=self.timeout) as response:
+                    body = response.read(1024 * 1024 + 1)
+                    if len(body) > 1024 * 1024:
+                        raise ComputeNodeConnectionError("Voice-Antwort zu groß.")
+                    raw = body.decode("utf-8")
+            else:
+                with urllib.request.urlopen(request, timeout=self.timeout) as response:
+                    raw = response.read().decode("utf-8")
         except urllib.error.HTTPError as error:
+            if strict_node:
+                message = {401: "Node-Authentifizierung fehlgeschlagen", 404: "Node unterstützt Voice-Verwaltung noch nicht", 409: "Node prüft bereits Voice-Daten", 503: "Voice-Status momentan nicht verfügbar"}.get(error.code, "Voice-Anfrage fehlgeschlagen")
+                raise ComputeNodeConnectionError(f"{message} (HTTP {error.code}).") from error
             detail = self._http_error_detail(
                 error
             )

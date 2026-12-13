@@ -1,33 +1,47 @@
-# MediaHub v1.0.25
+# MediaHub v1.0.26
 
 MediaHub ist ein lokales PySide6-Programm zum Verwalten von YouTube-Kanälen, Playlists, Video-Downloads, Plex-Importen und separat installierbaren Erweiterungen.
 
-## Neu und verbessert in v1.0.25
+## Neu und verbessert in v1.0.26
 
-# MediaHub v1.0.25
+# MediaHub v1.0.26 – Plugin-Assistent und Windows Compute Node
 
-## Windows Compute Node – sichere Plugin-Installation
+## Neu und verbessert
 
-- Die Installation von `.mhaiplugin`-Paketen über den MediaHub-Plugin-Store wurde auf einen zweistufigen Ablauf umgestellt: zunächst Installationsplan erstellen, anschließend ausdrücklich bestätigen.
-- MediaHub ruft dafür die Plan-Schnittstelle des Windows Compute Node auf und führt die eigentliche Installation erst nach Zustimmung im Plugin-Store aus.
-- Vor der Bestätigung zeigt MediaHub Pluginname, Version, Ziel-Node, vorgesehene Aktion sowie die im Plan genannten Python-Pakete und Node-Plugin-Abhängigkeiten an.
-- Python-Pakete werden, soweit erforderlich, im isolierten Runtime-Ordner des Node-Plugins installiert. Benötigte zusätzliche Node-Plugins werden nicht stillschweigend installiert.
-- Die SHA-256-Prüfsumme des vom Node zurückgegebenen Installationsplans wird mit dem geprüften Plugin-Paket abgeglichen. Ungültige oder nicht passende Planinformationen führen zum Abbruch.
-- Plan-ID und SHA-256-Prüfsumme werden vor der Bestätigung geprüft. Die Kommunikation mit dem Node berücksichtigt weiterhin die konfigurierte Token-Authentifizierung.
-- Nicht bestätigte beziehungsweise nach der Bestätigung nicht mehr benötigte Installationspläne werden nach Möglichkeit über die Node-Schnittstelle verworfen.
-- Fehler bei der Kommunikation oder bei ungültigen Installationsantworten werden als Node-Verbindungs- beziehungsweise Installationsfehler behandelt.
+- Voice Assistant in den bestehenden Plugin-Assistenten für den Windows Compute Node integriert. Die Verwaltung erfolgt gemeinsam mit den übrigen Node-Plugins, nicht über einen separaten Eintrag im Tool-Center.
+- Auswahl des CPU- oder CUDA-Installationsprofils für den Voice Assistant und Anzeige der benötigten Runtime-, Modell- und Plugin-Abhängigkeiten im Installationsplan.
+- Bestätigung der Originalbedingungen der Sprachmodelle und der geplanten Installation im bestehenden Plugin-Assistenten.
+- Erweiterte Installations- und Deinstallationssteuerung für Voice Assistant mit automatischem Node-Neustart. Ein angenommener Neustartauftrag wird über den authentifizierten Status verfolgt, ohne den Installationsauftrag automatisch erneut auszulösen.
+- Überprüfung des erfolgreichen Neustarts anhand der unveränderten Node-Identität, der neuen Prozess-ID sowie der erwarteten Plugin- und Worker-Registrierung.
+- Vorhandene Installationsplan-, SHA256-, Bestätigungs- und Authentifizierungslogik bleibt erhalten.
+- Node-Plugins und KI-Runtimes bleiben separat installierbar und werden nicht im MediaHub-Hauptprogramm-Installer gebündelt. Der Raspberry-Pi-Online-Installer bleibt unverändert.
 
-## Kompatibilität
+## Zusammengehörige veröffentlichte Komponenten
 
-- Die aktualisierte Installationsfunktion setzt einen Windows Compute Node mit Unterstützung für die Endpunkte `/plugins/plan` und `/plugins/plan/{plan_id}/confirm` voraus.
-- Der Windows Compute Node v0.1.4 und die vorbereiteten Node-Plugin-Versionen werden getrennt vom MediaHub-Hauptprogramm bereitgestellt; sie sind nicht Bestandteil dieses Hauptprogramm-Releases.
-- Die bestehende Raspberry-Pi-Installation und deren Online-Installer werden durch diese Änderung nicht ersetzt.
+| Komponente | Version |
+| --- | --- |
+| MediaHub Plugins | 0.5.35 |
+| MediaHub-AI-Node (gemeinsames GitHub-Release) | 0.9.2 |
+| Raspberry-Pi-/Linux-AI-Node | 0.8.27 |
+| Windows Compute Node | 0.2.2 |
+| Python Runtime Plugin | 0.1.4 |
+| Speech-to-Text Plugin | 0.1.4 |
+| Interaktions-KI Plugin | 0.1.16 |
+| Voice Assistant Plugin | 0.1.0 |
+| Speech- und Voice-Runtime-Archive | 0.1.0 |
+| Gemeinsamer Plugin-Nulltest | 1.0.29 |
 
-## Release
+## Paketquellen
 
-- Zielversion: MediaHub v1.0.25.
-- Die Versionsanhebung, die Aktualisierung von README und Changelog sowie Build und Veröffentlichung erfolgen ausschließlich über den vorhandenen MediaHub-Release-Assistenten.
-- Release-Tag, GitHub-Release-Titel und GitHub-Release-Beschreibung müssen die Version v1.0.25 und diese aktuellen Änderungen wiedergeben.
+- [MediaHub Plugins v0.5.35](https://github.com/Master0701/MediaHub_Plugins/releases/tag/v0.5.35)
+- [MediaHub-AI-Node v0.9.2](https://github.com/Master0701/MediaHub-AI-Node/releases/tag/v0.9.2)
+- [MediaHub Tools](https://github.com/Master0701/MediaHub_Tools/releases/tag/mediahub-tools)
+
+## Test- und Freigabestand
+
+- Die zugehörigen Plugin- und AI-Node-Releases wurden am 13.12.2026 veröffentlicht. Ihre Build- und Test-Workflows waren erfolgreich; die vorgesehenen Release-Pakete und SHA256-Dateien sind vorhanden.
+- Die Client-Logik zur Voice-Installation und zur Neustartüberwachung wurde in simulierten Abläufen geprüft. Lokale Sprach- und Neustarttests waren am 12.12.2026 erfolgreich.
+- Die vollständige Online-Nullinstallation mit den veröffentlichten Paketen sowie die abschließende GUI- und Windows-Abnahme stehen noch aus. Die dokumentierten offenen Fragen zu den Weitergaberechten einzelner Sprachruntime-Komponenten bleiben davon getrennt.
 
 Die vollständige Versionshistorie steht in [`CHANGELOG.md`](CHANGELOG.md).
 
@@ -37,3 +51,7 @@ Die vollständige Versionshistorie steht in [`CHANGELOG.md`](CHANGELOG.md).
 python -m pip install -r requirements.txt
 python main.py
 ```
+
+## Integrationsstand 13.12.2026
+
+- Reguläre Voice-Installation im Plugin-Assistenten mit CPU-/CUDA-Auswahl und ausdrücklicher Modelllizenzbestätigung. HTTP 202 wird als laufender Neustart behandelt; derselbe Node mit geänderter PID und passender Plugin-/Worker-Registrierung muss den Abschluss bestätigen. Keine automatische Wiederholung des Installationsauftrags. Client-Logik simuliert geprüft, GUI-/Windows-Abnahme offen.
