@@ -809,7 +809,7 @@ class ComputeNodeClient:
                 "Ungültige SHA-256-Prüfsumme."
             )
 
-        if speech_profile is not None and speech_profile not in ("cpu", "cuda"):
+        if speech_profile is not None and speech_profile not in ("auto", "cpu", "cuda"):
             raise ComputeNodeConnectionError("Ungueltiges Voice-/Speech-Profil.")
 
         headers = {

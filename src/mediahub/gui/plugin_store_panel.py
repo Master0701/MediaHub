@@ -1796,12 +1796,14 @@ class PluginStorePanel(QWidget):
                     self._compute_service()
                     .client_for(
                         node,
-                        timeout=60.0,
+                        timeout=(3600.0 if plugin.plugin_id == "mediahub.speech_to_text"
+                                 else 60.0),
                     )
                 )
 
                 voice = plugin.plugin_id == "mediahub.voice_assistant"
-                profile = "cpu"
+                speech = plugin.plugin_id == "mediahub.speech_to_text"
+                profile = "auto" if speech else "cpu"
                 if voice:
                     profile, selected = QInputDialog.getItem(
                         self, "Voice Assistant – Runtime", "Installationsprofil:",
@@ -1812,7 +1814,7 @@ class PluginStorePanel(QWidget):
                     verified_package,
                     sha256=sha256,
                     replace=replace,
-                    **({"speech_profile": profile} if voice else {}),
+                    **({"speech_profile": profile} if voice or speech else {}),
                 )
                 plan_id = str(response.get("plan_id") or "")
                 package_info = response.get("package") or {}
@@ -1842,6 +1844,23 @@ class PluginStorePanel(QWidget):
                 ]
                 voice_ack = None
                 try:
+                    if speech:
+                        selected_profile = plan.get("speech_install_profile")
+                        cuda_packages = plan.get("speech_cuda_packages")
+                        asset = plan.get("speech_runtime_asset")
+                        if (package_info.get("plugin_id") != plugin.plugin_id
+                                or selected_profile not in ("cpu", "cuda")
+                                or not isinstance(cuda_packages, list)
+                                or not isinstance(asset, str) or not asset):
+                            raise RuntimeError("Node unterstuetzt den automatischen Speech-Plan nicht.")
+                        if selected_profile == "cuda" and not cuda_packages:
+                            raise RuntimeError("CUDA-Abhaengigkeiten fehlen im Installationsplan.")
+                        details[5:5] = [
+                            "Automatische Hardwareauswahl des Compute Nodes: " + selected_profile,
+                            "Runtime-Paket: " + asset,
+                            *["  - " + str(item) for item in cuda_packages],
+                            "",
+                        ]
                     if voice:
                         voice_plan = plan.get("voice_runtime")
                         if (package_info.get("plugin_id") != "mediahub.voice_assistant"
@@ -1883,6 +1902,24 @@ class PluginStorePanel(QWidget):
                             plan_id=plan_id, version=str(package_info.get("version") or plugin.version))
                     else:
                         result = client.confirm_install_plan(plan_id, sha256)
+                        if speech and result.get("installed") is True:
+                            steps = result.get("installation_steps") or []
+                            receipt = next((step.get("plugin") for step in steps
+                                if isinstance(step, dict)
+                                and isinstance(step.get("plugin"), dict)
+                                and step["plugin"].get("plugin_id") == plugin.plugin_id), None)
+                            runtime = (receipt or {}).get("python_runtime") or {}
+                            loaded = next((item for item in result.get("plugins", [])
+                                if isinstance(item, dict)
+                                and item.get("plugin_id") == plugin.plugin_id), {})
+                            if (loaded.get("loaded") is not True
+                                    or runtime.get("ready") is not True
+                                    or runtime.get("install_profile") != selected_profile
+                                    or (selected_profile == "cuda"
+                                        and (runtime.get("cuda") or {}).get("ready") is not True)):
+                                raise RuntimeError(
+                                    "Speech-Runtime wurde nicht als betriebsbereit bestaetigt."
+                                )
                 finally:
                     try:
                         client.cancel_install_plan(plan_id)
