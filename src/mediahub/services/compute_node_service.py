@@ -777,6 +777,14 @@ class ComputeNodeClient:
 
         return result
 
+    def interaktions_ki_model_options(self) -> dict:
+        return self._request_json("GET", "/plugins/interaktions-ki/models", strict_node=True)
+
+    def remove_interaktions_model(self, model_id: str) -> dict:
+        if model_id not in {"qwen3_1_7b_q8_0", "qwen3_4b_q4_k_m", "qwen3_8b_q4_k_m", "qwen3_14b_q4_k_m"}:
+            raise ComputeNodeConnectionError("Unbekanntes KI-Modell.")
+        return self._request_json("DELETE", "/plugins/interaktions-ki/models/" + model_id, strict_node=True)
+
     def create_install_plan(
         self,
         package_path: str | Path,
@@ -784,6 +792,8 @@ class ComputeNodeClient:
         sha256: str,
         replace: bool = False,
         speech_profile: str | None = None,
+        interaktions_ki_model: str | None = None,
+        interaktions_ki_profile: str | None = None,
     ) -> dict:
         """Prueft das Paket und erzeugt einen Installationsplan ohne Installation."""
 
@@ -827,6 +837,14 @@ class ComputeNodeClient:
 
         if speech_profile is not None:
             headers["X-Speech-Install-Profile"] = speech_profile
+        if interaktions_ki_model is not None:
+            if interaktions_ki_model not in {"qwen3_1_7b_q8_0", "qwen3_4b_q4_k_m", "qwen3_8b_q4_k_m", "qwen3_14b_q4_k_m"}:
+                raise ComputeNodeConnectionError("Unbekanntes KI-Modell.")
+            headers["X-Interaktions-KI-Model"] = interaktions_ki_model
+        if interaktions_ki_profile is not None:
+            if interaktions_ki_profile not in ("auto", "cpu", "cuda"):
+                raise ComputeNodeConnectionError("Unbekanntes Interaktions-KI-Profil.")
+            headers["X-Interaktions-KI-Profile"] = interaktions_ki_profile
 
         if self.config.api_token:
             headers["Authorization"] = (

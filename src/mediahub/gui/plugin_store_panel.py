@@ -784,6 +784,13 @@ class PluginStorePanel(QWidget):
             self.btn_compute_uninstall
         )
 
+        model_button = configure_button(
+            QPushButton("KI-Modell entfernen"),
+            "Entfernt ein inaktives KI-Modell nach Sicherheitsabfrage vom ausgewählten Windows Compute Node.",
+        )
+        model_button.clicked.connect(self.remove_compute_model)
+        buttons.addWidget(model_button)
+
         # Private Voice candidate is not in the public catalog yet. Keep its
         # configuration and maintenance inside the existing Windows plugin tab.
         self.btn_compute_voice = configure_button(
@@ -1536,6 +1543,29 @@ class PluginStorePanel(QWidget):
         finally:
             dialog.close()
 
+    def remove_compute_model(self):
+        node = self._selected_compute_node()
+        if node is None:
+            return
+        try:
+            client = self._compute_service().client_for(node, timeout=60.0)
+            options = client.interaktions_ki_model_options()
+            current = options.get("configured_model")
+            rows = [row for row in options.get("models", []) if current and row.get("present") and row["id"] != current]
+            if not rows:
+                QMessageBox.information(self, "KI-Modelle", "Keine entfernbaren Modelle vorhanden.")
+                return
+            labels = [row["name"] for row in rows]
+            choice, accepted = QInputDialog.getItem(self, "KI-Modelle", "Nicht aktives Modell entfernen:", labels, 0, False)
+            if not accepted:
+                return
+            if QMessageBox.question(self, "Modell entfernen", f"{choice} wirklich löschen?", QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.No) != QMessageBox.StandardButton.Yes:
+                return
+            client.remove_interaktions_model(rows[labels.index(choice)]["id"])
+            QMessageBox.information(self, "KI-Modelle", "Modell entfernt.")
+        except Exception as exc:
+            QMessageBox.warning(self, "KI-Modelle", str(exc))
+
     def uninstall_selected_compute_plugin(self):
         plugins = getattr(
             self,
@@ -1796,8 +1826,8 @@ class PluginStorePanel(QWidget):
                     self._compute_service()
                     .client_for(
                         node,
-                        timeout=(3600.0 if plugin.plugin_id == "mediahub.speech_to_text"
-                                 else 60.0),
+                        timeout=(21600.0 if plugin.plugin_id in ("mediahub.interaktions_ki", "mediahub.voice_assistant")
+                                 else 3600.0 if plugin.plugin_id == "mediahub.speech_to_text" else 60.0),
                     )
                 )
 
@@ -1810,11 +1840,41 @@ class PluginStorePanel(QWidget):
                         ["cpu", "cuda"], 0, False)
                     if not selected:
                         return
+                model_id = None
+                ki_profile = None
+                if plugin.plugin_id == "mediahub.interaktions_ki" or voice:
+                    options = client.interaktions_ki_model_options()
+                    models = options.get("models")
+                    if not isinstance(models, list) or not models:
+                        raise RuntimeError("Node liefert keine KI-Modellauswahl.")
+                    ids = [row["id"] for row in models]
+                    labels = [row["name"] + (" – vorhanden" if row.get("present") is True else " – nicht vorhanden" if row.get("present") is False else "") for row in models]
+                    if len(set(labels)) != len(labels):
+                        raise RuntimeError("Mehrdeutige KI-Modellauswahl.")
+                    current = options.get("configured_model")
+                    if voice and current in ids:
+                        model_id = current
+                    else:
+                        choice, accepted = QInputDialog.getItem(
+                            self, "Interaktions-KI – Sprachmodell",
+                            "LLM auswählen (nicht Whisper):", labels,
+                            ids.index(current) if current in ids else 0, False)
+                        if not accepted:
+                            return
+                        model_id = ids[labels.index(choice)]
+                    if not voice:
+                        ki_profile, accepted = QInputDialog.getItem(
+                            self, "Interaktions-KI – Runtime", "Backend (CPU bei zu wenig VRAM auswählen):",
+                            ["auto", "cpu", "cuda"], 0, False)
+                        if not accepted:
+                            return
                 response = client.create_install_plan(
                     verified_package,
                     sha256=sha256,
                     replace=replace,
                     **({"speech_profile": profile} if voice or speech else {}),
+                    **({"interaktions_ki_model": model_id} if model_id else {}),
+                    **({"interaktions_ki_profile": ki_profile} if ki_profile else {}),
                 )
                 plan_id = str(response.get("plan_id") or "")
                 package_info = response.get("package") or {}
@@ -1861,6 +1921,14 @@ class PluginStorePanel(QWidget):
                             *["  - " + str(item) for item in cuda_packages],
                             "",
                         ]
+                    ki_plan = plan.get("interaktions_ki_tools")
+                    if plugin.plugin_id == "mediahub.interaktions_ki" or ki_plan is not None:
+                        if not isinstance(ki_plan, dict) or ki_plan.get("model_id") != model_id:
+                            raise RuntimeError("Installationsplan enthält nicht das ausgewählte KI-Modell.")
+                        size = ((ki_plan.get("packages") or {}).get("model") or {}).get("size")
+                        details[4:4] = [f"KI-Modell: {model_id}",
+                            f"KI-Backend: {ki_plan.get('profile_selected', 'unbekannt')}",
+                            *([f"Modellarchiv: {size / 1e9:.2f} GB"] if type(size) is int else [])]
                     if voice:
                         voice_plan = plan.get("voice_runtime")
                         if (package_info.get("plugin_id") != "mediahub.voice_assistant"
@@ -1886,6 +1954,8 @@ class PluginStorePanel(QWidget):
                             "Die Sprachmodelle unterliegen ihren Originalbedingungen (insbesondere nichtkommerzielle Nutzung).",
                             "Ich akzeptiere diese Bedingungen und bestaetige Installation und automatischen Node-Neustart.",
                         ]
+                    if voice and ki_plan is not None:
+                        details.insert(3, f"KI-Modell: {model_id}")
                     approval = QMessageBox.question(
                         self, "Windows-Installationsplan", "\n".join(details),
                         QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,

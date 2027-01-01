@@ -137,3 +137,32 @@ def test_other_plugin_install_unchanged():
     dialogs.information.assert_called_once()
     selector.assert_not_called()
     assert panel._compute_service.return_value.client_for.call_args.kwargs["timeout"] == 60.0
+
+
+def test_jarvis_plan_selects_model_and_cpu():
+    run, dialogs, selector = handler()
+    panel, client = prepare_panel("mediahub.interaktions_ki")
+    model_id = "qwen3_14b_q4_k_m"
+    client.interaktions_ki_model_options.return_value = {"configured_model": None,
+        "models": [{"id": model_id, "name": "Qwen3-14B-Q4_K_M", "present": False}]}
+    selector.side_effect = [("Qwen3-14B-Q4_K_M – nicht vorhanden", True), ("cpu", True)]
+    client.create_install_plan.return_value["plan"]["interaktions_ki_tools"] = {
+        "model_id": model_id, "profile_selected": "cpu",
+        "packages": {"model": {"size": 9_001_752_960}}}
+    run(panel)
+    client.create_install_plan.assert_called_once_with("fixture.mhaiplugin", sha256=DIGEST,
+        replace=True, interaktions_ki_model=model_id, interaktions_ki_profile="cpu")
+    client.confirm_install_plan.assert_called_once_with("1" * 32, DIGEST)
+    assert "9.00 GB" in dialogs.question.call_args.args[2]
+    dialogs.warning.assert_not_called()
+
+
+def test_jarvis_client_sends_model_and_backend(tmp_path):
+    package = tmp_path / "Interaktions.mhaiplugin"
+    package.write_bytes(b"fixture")
+    with patch("urllib.request.urlopen", return_value=io.BytesIO(b'{"plan_id":"fixture"}')) as send:
+        make_client().create_install_plan(package, sha256=hashlib.sha256(package.read_bytes()).hexdigest(),
+            interaktions_ki_model="qwen3_14b_q4_k_m", interaktions_ki_profile="cpu")
+    headers = {k.lower(): v for k, v in send.call_args.args[0].header_items()}
+    assert headers["x-interaktions-ki-model"] == "qwen3_14b_q4_k_m"
+    assert headers["x-interaktions-ki-profile"] == "cpu"
