@@ -1,24 +1,19 @@
-# MediaHub v1.0.27
+# MediaHub v1.0.28
 
 MediaHub ist ein lokales PySide6-Programm zum Verwalten von YouTube-Kanälen, Playlists, Video-Downloads, Plex-Importen und separat installierbaren Erweiterungen.
 
-## Neu und verbessert in v1.0.27
+## Neu und verbessert in v1.0.28
 
-## Neu
+## Korrekturen
 
-- Modellauswahl für die Interaktions-KI im vorhandenen Plugin-Assistenten: Qwen3 1.7B, 4B, 8B und 14B sowie CPU-/CUDA-/Automatikprofil.
-- Anzeige der installierten Modelle und gezieltes Entfernen eines inaktiven KI-Modells mit Sicherheitsabfrage.
+- Modellauswahl und gezielte Modellentfernung der Interaktions-KI funktionieren wieder über die reguläre authentifizierte Windows-Node-LAN-API.
+- Der Plugin-Assistent zeigt die automatische Installation fehlender Abhängigkeiten und die geplante Installationsreihenfolge korrekt an.
+- Die private Voice-Verwaltung benötigt weiterhin HTTPS außerhalb des Loopbacks.
+- Für die automatische Auflösung fehlender Plugin-Abhängigkeiten ist Windows Compute Node 0.2.6 erforderlich.
 
-## Verbessert
+## Teststand
 
-- Gewählte Modelle werden beim bestätigten Installationsplan an den Windows Compute Node übergeben.
-- Modellstatus und aktive Modelle werden bei der Auswahl berücksichtigt. Ein Modellwechsel oder eine Entfernung wird über die dafür vorgesehenen Node-Schnittstellen ausgeführt.
-- Bestehende Plugin- und Sprachfunktionen bleiben erhalten.
-
-## Voraussetzungen und Teststand
-
-- Für diese Funktionen sind die passenden Interaktions-KI-, Windows-Compute-Node- und V2-Tools-Pakete erforderlich.
-- Der integrierte Entwicklungsstand wurde unter Windows regressionsgeprüft, einschließlich Modellauswahl, Löschschutz und isolierter CPU-/CUDA-Modellprobe. Die gemeinsame Online-Neuinstallation des veröffentlichten Stands steht noch aus.
+- Gezielte Regressionstests und Online-Planprüfung durchgeführt. Die vollständige Windows-GUI-Installation ist separat abzunehmen.
 
 Die vollständige Versionshistorie steht in [`CHANGELOG.md`](CHANGELOG.md).
 

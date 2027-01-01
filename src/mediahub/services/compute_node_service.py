@@ -778,12 +778,18 @@ class ComputeNodeClient:
         return result
 
     def interaktions_ki_model_options(self) -> dict:
-        return self._request_json("GET", "/plugins/interaktions-ki/models", strict_node=True)
+        return self._request_json(
+            "GET", "/plugins/interaktions-ki/models",
+            strict_node=True, voice_https_required=False,
+        )
 
     def remove_interaktions_model(self, model_id: str) -> dict:
         if model_id not in {"qwen3_1_7b_q8_0", "qwen3_4b_q4_k_m", "qwen3_8b_q4_k_m", "qwen3_14b_q4_k_m"}:
             raise ComputeNodeConnectionError("Unbekanntes KI-Modell.")
-        return self._request_json("DELETE", "/plugins/interaktions-ki/models/" + model_id, strict_node=True)
+        return self._request_json(
+            "DELETE", "/plugins/interaktions-ki/models/" + model_id,
+            strict_node=True, voice_https_required=False,
+        )
 
     def create_install_plan(
         self,
@@ -1071,6 +1077,7 @@ class ComputeNodeClient:
         authenticated: bool = True,
         extra_headers: dict[str, str] | None = None,
         strict_node: bool = False,
+        voice_https_required: bool = True,
     ) -> dict[str, Any]:
         base_url = self.config.base_url
 
@@ -1128,7 +1135,8 @@ class ComputeNodeClient:
                         or target.scheme not in ("http", "https")
                         or not target.hostname):
                     raise ComputeNodeConnectionError("Ungültige Node-Adresse.")
-                if target.scheme != "https" and target.hostname not in ("127.0.0.1", "::1", "localhost"):
+                if (voice_https_required and target.scheme != "https"
+                        and target.hostname not in ("127.0.0.1", "::1", "localhost")):
                     raise ComputeNodeConnectionError("Voice-Remote benötigt HTTPS; HTTP nur auf Loopback.")
 
                 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -1139,13 +1147,13 @@ class ComputeNodeClient:
                 with opener.open(request, timeout=self.timeout) as response:
                     body = response.read(1024 * 1024 + 1)
                     if len(body) > 1024 * 1024:
-                        raise ComputeNodeConnectionError("Voice-Antwort zu groß.")
+                        raise ComputeNodeConnectionError("Node-Antwort zu groß.")
                     raw = body.decode("utf-8")
             else:
                 with urllib.request.urlopen(request, timeout=self.timeout) as response:
                     raw = response.read().decode("utf-8")
         except urllib.error.HTTPError as error:
-            if strict_node:
+            if strict_node and voice_https_required:
                 message = {401: "Node-Authentifizierung fehlgeschlagen", 404: "Node unterstützt Voice-Verwaltung noch nicht", 409: "Node prüft bereits Voice-Daten", 503: "Voice-Status momentan nicht verfügbar"}.get(error.code, "Voice-Anfrage fehlgeschlagen")
                 raise ComputeNodeConnectionError(f"{message} (HTTP {error.code}).") from error
             detail = self._http_error_detail(

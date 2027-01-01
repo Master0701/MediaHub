@@ -1887,6 +1887,9 @@ class PluginStorePanel(QWidget):
                 plugin_dependencies = plan.get("plugin_dependencies") or []
                 if not isinstance(python_packages, list) or not isinstance(plugin_dependencies, list):
                     raise RuntimeError("Ungueltige Abhaengigkeiten im Installationsplan.")
+                steps = plan.get("installation_steps") or []
+                if not isinstance(steps, list) or any(not isinstance(step, dict) for step in steps):
+                    raise RuntimeError("Ungueltige Installationsschritte.")
                 details = [
                     f"Plugin: {package_info.get('name') or plugin.name}",
                     f"Version: {package_info.get('version') or plugin.version}",
@@ -1896,11 +1899,15 @@ class PluginStorePanel(QWidget):
                     "Python-Pakete (werden ggf. im isolierten Runtime-Ordner installiert):",
                     *([f"  - {item}" for item in python_packages] if python_packages else ["  Keine"]),
                     "",
-                    "Benoetigte Node-Plugins (werden NICHT automatisch installiert):",
+                    "Benoetigte Node-Plugins (fehlende werden nach Freigabe installiert):",
                     *([f"  - {item.get('id', 'unbekannt')}" for item in plugin_dependencies if isinstance(item, dict)]
                       if plugin_dependencies else ["  Keine"]),
                     "",
-                    "Diese Installation und die angezeigten Python-Pakete jetzt freigeben?",
+                    "Geplante Installationsreihenfolge:",
+                    *[f"  - {step.get('name') or step.get('plugin_id')} {step.get('version', '')}"
+                      for step in steps],
+                    "",
+                    "Diese Installation und die angezeigten Abhaengigkeiten jetzt freigeben?",
                 ]
                 voice_ack = None
                 try:

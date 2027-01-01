@@ -1,5 +1,15 @@
 # Changelog
 
+## v1.0.28
+
+### Neu
+
+- Release über den MediaHub Release-Assistenten erstellt.
+
+### Verbessert
+
+- Versions-, Build- und GitHub-Release-Ablauf automatisiert.
+
 ## v1.0.27
 
 ### Neu
